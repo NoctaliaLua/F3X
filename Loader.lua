@@ -368,69 +368,6 @@ titleLabel.TextSize = 18
 titleLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
 titleLabel.Parent = selectionFrame
 
-local smallButton = Instance.new("TextButton")
-smallButton.Name = "SmallButton"
-smallButton.Size = UDim2.new(0, 80, 0, 40)
-smallButton.Position = UDim2.new(0, 20, 0, 80)
-smallButton.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-smallButton.Text = "Small"
-smallButton.Font = Enum.Font.SourceSansBold
-smallButton.TextSize = 14
-smallButton.TextColor3 = Color3.fromRGB(0, 0, 0)
-smallButton.Parent = selectionFrame
-
-local smallCorner = Instance.new("UICorner")
-smallCorner.CornerRadius = UDim.new(0, 3)
-smallCorner.Parent = smallButton
-
-local smallStroke = Instance.new("UIStroke")
-smallStroke.Color = Color3.fromRGB(0, 0, 0)
-smallStroke.Thickness = 1
-smallStroke.Transparency = 0.3
-smallStroke.Parent = smallButton
-
-local mediumButton = Instance.new("TextButton")
-mediumButton.Name = "MediumButton"
-mediumButton.Size = UDim2.new(0, 80, 0, 40)
-mediumButton.Position = UDim2.new(0, 120, 0, 80)
-mediumButton.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-mediumButton.Text = "Medium"
-mediumButton.Font = Enum.Font.SourceSansBold
-mediumButton.TextSize = 14
-mediumButton.TextColor3 = Color3.fromRGB(0, 0, 0)
-mediumButton.Parent = selectionFrame
-
-local mediumCorner = Instance.new("UICorner")
-mediumCorner.CornerRadius = UDim.new(0, 3)
-mediumCorner.Parent = mediumButton
-
-local mediumStroke = Instance.new("UIStroke")
-mediumStroke.Color = Color3.fromRGB(0, 0, 0)
-mediumStroke.Thickness = 1
-mediumStroke.Transparency = 0.3
-mediumStroke.Parent = mediumButton
-
-local largeButton = Instance.new("TextButton")
-largeButton.Name = "LargeButton"
-largeButton.Size = UDim2.new(0, 80, 0, 40)
-largeButton.Position = UDim2.new(0, 220, 0, 80)
-largeButton.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-largeButton.Text = "Large"
-largeButton.Font = Enum.Font.SourceSansBold
-largeButton.TextSize = 14
-largeButton.TextColor3 = Color3.fromRGB(0, 0, 0)
-largeButton.Parent = selectionFrame
-
-local largeCorner = Instance.new("UICorner")
-largeCorner.CornerRadius = UDim.new(0, 3)
-largeCorner.Parent = largeButton
-
-local largeStroke = Instance.new("UIStroke")
-largeStroke.Color = Color3.fromRGB(0, 0, 0)
-largeStroke.Thickness = 1
-largeStroke.Transparency = 0.3
-largeStroke.Parent = largeButton
-
 local blocks = {}
 local placedBlocks = {}
 local autoRotateEnabled = true
@@ -468,7 +405,24 @@ local Editor = {
 	redoStack = {},
 	maxHistory = 100,
 	batching = false,
-	blockIds = {"18823049344", "18824002712", "18823355598"}, -- small, medium, large
+	blockTypes = { -- the buttons of the main menu, in this order
+		{Name = "Small", Id = "18823049344"},
+		{Name = "Medium", Id = "18824002712"},
+		{Name = "Large", Id = "18823355598"},
+		{Name = "Ragebait", Id = "73042789315867"},
+		{Name = "Patrick", Id = "125571398594284"},
+		{Name = "Sigeon", Id = "110780116170436"},
+		{Name = "Glow", Id = "120582743181728"},
+		{Name = "Troll Face", Id = "17549946826"},
+		{Name = "Butt Brain", Id = "97615194142636"},
+		{Name = "Tungsten", Id = "89196544650223"},
+	},
+	tntId = "92170934617492",
+	tntCount = 3, -- how many of the blocks are TNT when it is on
+	tntEnabled = false,
+	tntMode = false, -- Build places TNT instead of blocks
+	blastRadius = 20, -- studs
+	blastSpeed = 100, -- studs per second
 	blockMeshes = {},
 	standParts = {},
 	animLength = 5, -- seconds
@@ -971,15 +925,25 @@ end
 Editor.animateButton, Editor.animateStroke = Editor.newButton(leftFrame, "AnimateButton", "Animate", 0, -55, 70, 11)
 Editor.lockButton, Editor.lockStroke = Editor.newButton(leftFrame, "SelectLockButton", "Select Lock", 0, -20, 70, 11)
 do
-	-- the buttons go from -55 to 282, kept centered and made smaller on small screens
 	local scale = Instance.new("UIScale")
-	scale.Scale = math.max(0.5, math.min(1, currentCamera.ViewportSize.Y / 440))
 	scale.Parent = leftFrame
-	leftFrame.Position = UDim2.new(0.05, -25, 0.5, -113 * scale.Scale)
+
+	-- the buttons go from -55 to bottom, kept centered and made smaller on small screens
+	function Editor.layoutLeftFrame(bottom)
+		local height = bottom + 55
+		scale.Scale = math.max(0.5, math.min(1, currentCamera.ViewportSize.Y / (height + 103)))
+		leftFrame.Position = UDim2.new(0.05, -25, 0.5, (55 - height / 2) * scale.Scale)
+	end
+	Editor.layoutLeftFrame(282)
 end
 Editor.spinButton, Editor.spinStroke = Editor.newButton(leftFrame, "SpinButton", "Spin", 0, 190, 70, 11)
 Editor.undoButton = Editor.newButton(leftFrame, "UndoButton", "Undo", 0, 225, 70, 11)
 Editor.redoButton = Editor.newButton(leftFrame, "RedoButton", "Redo", 0, 260, 70, 11)
+-- only shown when TNT is on
+Editor.switchButton, Editor.switchStroke = Editor.newButton(leftFrame, "SwitchButton", "Switch", 0, 295, 70, 11)
+Editor.switchButton.Visible = false
+Editor.explodeButton = Editor.newButton(leftFrame, "ExplodeButton", "Explode", 0, 330, 70, 11)
+Editor.explodeButton.Visible = false
 Editor.axisButtons = {}
 for index, axis in ipairs({"X", "Y", "Z"}) do
 	local button, stroke = Editor.newButton(leftFrame, "Spin" .. axis .. "Button", axis, 50 + index * 27, 190, 22, 12)
@@ -1112,9 +1076,33 @@ local function deleteAllBlocks()
 	end
 end
 
-local function getAvailableBlock()
+function Editor.isTNT(part)
+	return part:GetAttribute("TNT") == true
+end
+
+-- What a hat looks like, so the block types can be told apart once they are loaded
+function Editor.getLook(handle)
+	local mesh = handle:FindFirstChildOfClass("SpecialMesh")
+	local meshId, textureId, tint = "", "", ""
+	if mesh then
+		meshId, textureId, tint = mesh.MeshId, mesh.TextureId, tostring(mesh.VertexColor) .. tostring(mesh.Scale)
+	elseif handle:IsA("MeshPart") then
+		meshId, textureId = handle.MeshId, handle.TextureID
+	end
+	local colorMap = ""
+	local surface = handle:FindFirstChildOfClass("SurfaceAppearance")
+	if surface then
+		pcall(function()
+			colorMap = tostring(surface.ColorMap)
+		end)
+	end
+	return table.concat({meshId, textureId, tint, colorMap, tostring(handle.Size)}, "|")
+end
+
+-- A free block of the asked kind: TNT or normal. With a look, only that block type
+local function getAvailableBlock(isTNT, look)
 	for _, block in ipairs(blocks) do
-		if not block.Placed then
+		if not block.Placed and block.IsTNT == isTNT and (not look or block.Look == look) then
 			return block
 		end
 	end
@@ -1392,9 +1380,12 @@ local function mirrorObject(part)
 	updateVisualBoxes()
 end
 
-local function createCollisionBlock(cframe, size)
+-- hat is the entry of blocks that will show this part
+local function createCollisionBlock(cframe, size, hat)
 	local block = Instance.new("Part")
 	block.Name = "FakeCollisionBlock"
+	block:SetAttribute("TNT", hat.IsTNT)
+	block:SetAttribute("Look", hat.Look)
 	block.Size = size
 	block.CFrame = cframe
 	block.Anchored = true
@@ -1931,7 +1922,8 @@ end
 function Editor.claimBlock(part, handle)
 	local free
 	for _, block in ipairs(blocks) do
-		if not block.Placed and (not free or block.Handle == handle) then
+		local sameType = block.IsTNT == Editor.isTNT(part) and block.Look == part:GetAttribute("Look")
+		if not block.Placed and sameType and (not free or block.Handle == handle) then
 			free = block
 		end
 	end
@@ -2169,10 +2161,10 @@ local function copyObject(part)
 		newGroup.Parent = workspace
 	end
 	for _, sourcePart in ipairs(parts) do
-		local block = getAvailableBlock()
+		local block = getAvailableBlock(Editor.isTNT(sourcePart), sourcePart:GetAttribute("Look"))
 		if block then
 			local sourceCFrame = sourcePart.CFrame
-			local newPart = createCollisionBlock(sourceCFrame, sourcePart.Size)
+			local newPart = createCollisionBlock(sourceCFrame, sourcePart.Size, block)
 			newPart.Anchored = sourcePart.Anchored
 			newPart.CanCollide = sourcePart.CanCollide
 			if newGroup then
@@ -2201,8 +2193,11 @@ local function copyObject(part)
 	return newObject
 end
 local function placeBlock(target)
-	local block = getAvailableBlock()
+	local block = getAvailableBlock(Editor.tntMode)
 	if not block then
+		if Editor.tntMode then
+			Editor.notify("No TNT Left", "All your TNT is placed")
+		end
 		return
 	end
 	local blockSize = Vector3.new(4, 4, 4)
@@ -2219,9 +2214,71 @@ local function placeBlock(target)
 	block.Handle.CFrame = placeCFrame
 	placedBlocks[block.Handle] = {
 		CFrame = placeCFrame,
-		Part = createCollisionBlock(placeCFrame, blockSize),
+		Part = createCollisionBlock(placeCFrame, blockSize, block),
 	}
 	block.Placed = true
+end
+
+-- Blows up every placed TNT. Blocks close to one come loose and are thrown away from it
+function Editor.explode()
+	local tntParts, others = {}, {}
+	for _, placed in pairs(placedBlocks) do
+		local part = placed.Part
+		if part and part:IsDescendantOf(workspace) then
+			table.insert(Editor.isTNT(part) and tntParts or others, part)
+		end
+	end
+
+	local centers = {}
+	for _, tnt in ipairs(tntParts) do
+		table.insert(centers, tnt.Position)
+		local group = tnt.Parent
+		Editor.spinners[tnt] = nil
+		Editor.removePart(tnt)
+		if group ~= workspace then
+			if #Editor.getParts(group) == 0 then
+				Editor.spinners[group] = nil
+				group.Parent = nil
+			else
+				updateModelCenter(group)
+			end
+		end
+	end
+
+	local random = Random.new()
+	for _, part in ipairs(others) do
+		local push, hit = Vector3.new(0, 0, 0), false
+		for _, center in ipairs(centers) do
+			local offset = part.Position - center
+			local distance = offset.Magnitude
+			if distance <= Editor.blastRadius + part.Size.Magnitude / 2 then
+				local direction = distance > 0.01 and offset.Unit or Vector3.new(0, 1, 0)
+				local strength = 1 - 0.5 * math.min(distance / Editor.blastRadius, 1) -- weaker further away
+				push = push + (direction + Vector3.new(0, 0.6, 0)).Unit * Editor.blastSpeed * strength
+				hit = true
+			end
+		end
+		if hit then
+			Editor.stopSpinning(part)
+			part.Anchored = false
+			part.CanCollide = true -- or it would fall through the floor
+			-- never thrown down into the ground, and up when two blasts cancel each other out
+			push = Vector3.new(push.X, math.max(math.abs(push.Y), Editor.blastSpeed * 0.3), push.Z)
+			part.AssemblyLinearVelocity = push
+			part.AssemblyAngularVelocity = Vector3.new(random:NextNumber(-8, 8), random:NextNumber(-8, 8), random:NextNumber(-8, 8))
+		end
+	end
+
+	for _, center in ipairs(centers) do
+		local explosion = Instance.new("Explosion")
+		explosion.Position = center
+		explosion.BlastRadius = Editor.blastRadius
+		explosion.BlastPressure = 0 -- only the effect, the blocks are thrown above
+		explosion.DestroyJointRadiusPercent = 0 -- would kill your own character
+		explosion.ExplosionType = Enum.ExplosionType.NoCraters
+		explosion.Parent = workspace
+	end
+	Editor.setSelection(Editor.selection)
 end
 
 -- Several selected: puts them all in one new group.
@@ -2761,8 +2818,15 @@ end
 
 ------------------------------ Editor window
 
-function Editor.newGhost()
-	local ghost = blocks[1].Handle:Clone()
+function Editor.newGhost(look)
+	local source = blocks[1]
+	for _, block in ipairs(blocks) do
+		if block.Look == look then
+			source = block
+			break
+		end
+	end
+	local ghost = source.Handle:Clone()
 	for _, child in ipairs(ghost:GetChildren()) do
 		if not child:IsA("SpecialMesh") then
 			child:Destroy()
@@ -2806,8 +2870,16 @@ function Editor.refreshGhosts()
 						if isNew then
 							table.insert(places, pose)
 							used = used + 1
-							local ghost = Editor.ghosts[used] or Editor.newGhost()
-							Editor.ghosts[used] = ghost
+							local look = part:GetAttribute("Look")
+							local ghost = Editor.ghosts[used]
+							if not ghost or ghost:GetAttribute("Look") ~= look then
+								if ghost then
+									ghost:Destroy()
+								end
+								ghost = Editor.newGhost(look)
+								ghost:SetAttribute("Look", look)
+								Editor.ghosts[used] = ghost
+							end
 							ghost.CFrame = track.Root * pose
 							ghost.Parent = workspace
 						end
@@ -2996,7 +3068,7 @@ function Editor.encodeAnimation(anim)
 			end
 			group = groups[part.Parent]
 		end
-		data.Blocks[index] = {Size = {part.Size.X, part.Size.Y, part.Size.Z}, CanCollide = part.CanCollide, Group = group}
+		data.Blocks[index] = {Size = {part.Size.X, part.Size.Y, part.Size.Z}, CanCollide = part.CanCollide, Group = group, TNT = Editor.isTNT(part) or nil, Look = part:GetAttribute("Look")}
 	end
 	for index, keyframe in ipairs(anim.Keyframes) do
 		local poses = {}
@@ -3109,10 +3181,29 @@ function Editor.decodeAnimation(text)
 	return data
 end
 
+-- Saved TNT stays TNT, unless TNT is off
+function Editor.loadsAsTNT(saved)
+	return saved.TNT == true and Editor.tntEnabled
+end
+
 function Editor.spawnAnimation(data, name)
-	local blockSize = getAvailableBlock().Handle.Size
+	-- every saved block gets a free one: its own type where possible, any other after that
+	local chosen, taken = {}, {}
+	for _, ownType in ipairs({true, false}) do
+		for index, saved in ipairs(data.Blocks) do
+			if not chosen[index] then
+				local isTNT = Editor.loadsAsTNT(saved)
+				for _, block in ipairs(blocks) do
+					if not block.Placed and not taken[block] and block.IsTNT == isTNT and (not ownType or block.Look == saved.Look) then
+						chosen[index], taken[block] = block, true
+						break
+					end
+				end
+			end
+		end
+	end
 	-- saved with another block size: keep the shape by scaling the distances
-	local scale = blockSize.X / data.Blocks[1].Size[1]
+	local scale = chosen[1].Handle.Size.X / data.Blocks[1].Size[1]
 	local look = humanoidRootPart.CFrame.LookVector
 	local origin = CFrame.new(humanoidRootPart.Position + Vector3.new(look.X * 12, -3, look.Z * 12))
 	local anim = {Time = 0, Name = name, Keyframes = {}}
@@ -3121,8 +3212,8 @@ function Editor.spawnAnimation(data, name)
 	end
 	local groups = {}
 	for index, saved in ipairs(data.Blocks) do
-		local block = getAvailableBlock()
-		local part = createCollisionBlock(CFrame.new(), blockSize)
+		local block = chosen[index]
+		local part = createCollisionBlock(CFrame.new(), block.Handle.Size, block)
 		for keyIndex, keyframe in ipairs(data.Keyframes) do
 			local n = keyframe.Poses[index]
 			local pose = CFrame.new(n[1] * scale, n[2] * scale, n[3] * scale, n[4], n[5], n[6], n[7], n[8], n[9], n[10], n[11], n[12])
@@ -3166,15 +3257,23 @@ function Editor.loadAnimation()
 		Editor.notify("Could Not Load", name .. " is missing or broken", "Error")
 		return
 	end
-	local free = 0
-	for _, block in ipairs(blocks) do
-		if not block.Placed then
-			free = free + 1
+	for _, isTNT in ipairs({false, true}) do
+		local needed, free = 0, 0
+		for _, saved in ipairs(data.Blocks) do
+			if Editor.loadsAsTNT(saved) == isTNT then
+				needed = needed + 1
+			end
 		end
-	end
-	if free < #data.Blocks then
-		Editor.notify("Not Enough Blocks", name .. " needs " .. #data.Blocks .. " blocks, you have " .. free .. " free")
-		return
+		for _, block in ipairs(blocks) do
+			if not block.Placed and block.IsTNT == isTNT then
+				free = free + 1
+			end
+		end
+		if free < needed then
+			local kind = isTNT and " TNT" or " blocks"
+			Editor.notify("Not Enough Blocks", name .. " needs " .. needed .. kind .. ", you have " .. free .. " free")
+			return
+		end
 	end
 	Editor.setSelection({})
 	Editor.doAction(Editor.spawnAnimation, data, name)
@@ -3502,7 +3601,8 @@ local function setupHandle(handle)
 	end
 end
 
-local function loadBlocks(blockId)
+-- Without a blockId every block type is loaded
+local function loadBlocks(blockId, useTNT)
 	task.wait(2)
 	for _, child in ipairs(character:GetChildren()) do
 		if child:IsA("Accessory") and child.Name == "Accessory (defaultAccessory)" then
@@ -3548,16 +3648,51 @@ local function loadBlocks(blockId)
 		})
 		return
 	end
-	for _ = 1, blockCount do
-		table.insert(hatIds, blockId)
+	local tntCount = 0
+	if blockId then
+		tntCount = useTNT and math.min(Editor.tntCount, blockCount) or 0
+		for _ = 1, blockCount - tntCount do
+			table.insert(hatIds, blockId)
+		end
+	else
+		-- two of every block when that fits, otherwise one of every block and the rest TNT
+		local toolCount = #hatIds
+		local types = #Editor.blockTypes
+		local copies = blockCount >= types * 2 and 2 or 1
+		for index = 1, math.min(types, blockCount) do
+			for _ = 1, copies do
+				table.insert(hatIds, Editor.blockTypes[index].Id)
+			end
+		end
+		if copies == 1 then
+			tntCount = math.max(0, blockCount - types)
+		end
+		if blockCount < types then
+			Editor.notify("Not All Fit", "Only " .. blockCount .. " of " .. types .. " blocks fit, take off some hats")
+		end
+		blockCount = #hatIds - toolCount + tntCount
 	end
 
 	NotificationLibrary:Notify({
 		Title = "Getting Hats (Blocks)",
-		Desc = "Loading " .. blockCount .. " blocks...",
+		Desc = "Loading " .. blockCount - tntCount .. " blocks" .. (tntCount > 0 and " and " .. tntCount .. " TNT..." or "..."),
 		Type = "Warn",
 		Duration = 15,
 	})
+
+	-- TNT gets its own command first, so whatever arrives from it is known to be TNT
+	local tntAccessories = {}
+	if tntCount > 0 then
+		serverRemote:FireServer("cmd", "-gh " .. table.concat(table.create(tntCount, Editor.tntId), " "))
+		task.wait(gameSettings.HatWait)
+		local tntStart = os.clock()
+		while #getNewAccessories() < tntCount and os.clock() - tntStart < HAT_TIMEOUT do
+			task.wait(0.2)
+		end
+		for _, accessory in ipairs(getNewAccessories()) do
+			tntAccessories[accessory] = true
+		end
+	end
 
 	for first = 1, #hatIds, HATS_PER_COMMAND do
 		local last = math.min(first + HATS_PER_COMMAND - 1, #hatIds)
@@ -3575,7 +3710,8 @@ local function loadBlocks(blockId)
 		return count
 	end
 
-	-- Starts as soon as every block is there (98 in the 100 hat game), or with what arrived after the timeout
+	-- Starts as soon as every block is there (98 in the 100 hat game), or with what arrived after the timeout.
+	-- TNT counts as one of the blocks
 	local waitStart = os.clock()
 	while countBlocks() < blockCount and os.clock() - waitStart < HAT_TIMEOUT do
 		task.wait(0.2)
@@ -3595,7 +3731,7 @@ local function loadBlocks(blockId)
 
 	NotificationLibrary:Notify({
 		Title = "Loaded!",
-		Desc = "Got " .. #newAccessories .. " of " .. #hatIds .. " hats, executed -net",
+		Desc = "Got " .. #newAccessories .. " of " .. #hatIds + tntCount .. " hats, executed -net",
 		Type = "Success",
 		Duration = 3,
 	})
@@ -3627,6 +3763,8 @@ local function loadBlocks(blockId)
 			table.insert(blocks, {
 				Handle = handle,
 				Placed = false,
+				IsTNT = tntAccessories[accessory] == true,
+				Look = Editor.getLook(handle),
 			})
 		elseif accessory.Name == "Accessory (F3X Building Tools)" then
 			toolHandle = accessory.Handle
@@ -3656,6 +3794,26 @@ local function loadBlocks(blockId)
 				end
 			end
 			orbitHandle.CFrame = humanoidRootPart.CFrame * CFrame.new(0, -50, 0)
+		end
+	end
+
+	-- TNT goes last, the rest stays in the order the game gave it
+	local ordered = {}
+	for _, isTNT in ipairs({false, true}) do
+		for _, block in ipairs(blocks) do
+			if block.IsTNT == isTNT then
+				table.insert(ordered, block)
+			end
+		end
+	end
+	blocks = ordered
+	if tntCount > 0 then
+		if next(tntAccessories) then
+			Editor.tntEnabled = true
+			Editor.switchButton.Visible = true
+			Editor.layoutLeftFrame(352)
+		else
+			Editor.notify("No TNT", "The game did not give the TNT hats", "Error")
 		end
 	end
 
@@ -3744,19 +3902,94 @@ local function loadBlocks(blockId)
 	end)
 end
 
-smallButton.MouseButton1Click:Connect(function()
-	selectionFrame:Destroy()
-	loadBlocks("18823049344")
+-- The main menu: one button per block, three in a row, All Blocks, and the TNT toggle at the bottom
+do
+	local useTNT = false
+
+	local function newMenuButton(text, x, y, width)
+		local button = Instance.new("TextButton")
+		button.Name = string.gsub(text, " ", "") .. "Button"
+		button.Size = UDim2.new(0, width, 0, 40)
+		button.Position = UDim2.new(0, x, 0, y)
+		button.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+		button.Text = text
+		button.Font = Enum.Font.SourceSansBold
+		button.TextSize = 14
+		button.TextColor3 = Color3.fromRGB(0, 0, 0)
+		button.Parent = selectionFrame
+
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(0, 3)
+		corner.Parent = button
+
+		local stroke = Instance.new("UIStroke")
+		stroke.Color = Color3.fromRGB(0, 0, 0)
+		stroke.Thickness = 1
+		stroke.Transparency = 0.3
+		stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		stroke.Parent = button
+		return button
+	end
+
+	for index, blockType in ipairs(Editor.blockTypes) do
+		local column, row = (index - 1) % 3, (index - 1) // 3
+		local button = newMenuButton(blockType.Name, 20 + column * 100, 55 + row * 50, 80)
+		button.MouseButton1Click:Connect(function()
+			selectionFrame:Destroy()
+			loadBlocks(blockType.Id, useTNT)
+		end)
+	end
+
+	-- fills what is left of the last row, the TNT toggle does nothing for it
+	local column, row = #Editor.blockTypes % 3, #Editor.blockTypes // 3
+	local allButton = newMenuButton("All Blocks", 20 + column * 100, 55 + row * 50, 280 - column * 100)
+	allButton.MouseButton1Click:Connect(function()
+		selectionFrame:Destroy()
+		loadBlocks(nil)
+	end)
+
+	local rows = row + 1
+	local tntButton = newMenuButton("TNT", 20, 60 + rows * 50, 280)
+	tntButton.MouseButton1Click:Connect(function()
+		useTNT = not useTNT
+		tntButton.BackgroundColor3 = useTNT and Color3.fromRGB(255, 82, 82) or Color3.fromRGB(255, 255, 255)
+		tntButton.TextColor3 = useTNT and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(0, 0, 0)
+	end)
+
+	local height = 115 + rows * 50
+	selectionFrame.Size = UDim2.new(0, 320, 0, height)
+	selectionFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+	selectionFrame.Position = UDim2.new(0.5, 0, 0.5, 0)
+	local scale = Instance.new("UIScale")
+	scale.Scale = math.max(0.5, math.min(1, currentCamera.ViewportSize.Y / (height + 80)))
+	scale.Parent = selectionFrame
+end
+
+Editor.switchButton.MouseButton1Click:Connect(function()
+	Editor.tntMode = not Editor.tntMode
+	Editor.switchStroke.Color = Editor.tntMode and Color3.fromRGB(255, 82, 82) or Color3.fromRGB(0, 0, 0)
+	Editor.explodeButton.Visible = Editor.tntMode
+	Editor.notify(Editor.tntMode and "TNT Mode" or "Block Mode", Editor.tntMode and "Build places TNT" or "Build places blocks", "Info")
 end)
 
-mediumButton.MouseButton1Click:Connect(function()
-	selectionFrame:Destroy()
-	loadBlocks("18824002712")
-end)
-
-largeButton.MouseButton1Click:Connect(function()
-	selectionFrame:Destroy()
-	loadBlocks("18823355598")
+Editor.explodeButton.MouseButton1Click:Connect(function()
+	local hasTNT = false
+	for _, placed in pairs(placedBlocks) do
+		if placed.Part and placed.Part.Parent and Editor.isTNT(placed.Part) then
+			hasTNT = true
+			break
+		end
+	end
+	if not hasTNT then
+		Editor.notify("No TNT Placed", "Place some TNT first")
+		return
+	end
+	if currentMode == "Animate" then
+		currentMode = "None"
+		updateUI()
+	end
+	Editor.doAction(Editor.explode)
+	updateVisualBoxes()
 end)
 
 buildButton.MouseButton1Click:Connect(function()
@@ -3867,10 +4100,10 @@ function Editor.copyAll()
 		end
 	end
 	for _, sourcePart in ipairs(parts) do
-		local block = getAvailableBlock()
+		local block = getAvailableBlock(Editor.isTNT(sourcePart), sourcePart:GetAttribute("Look"))
 		if block then
 			local sourceCFrame = sourcePart.CFrame
-			local newPart = createCollisionBlock(sourceCFrame, sourcePart.Size)
+			local newPart = createCollisionBlock(sourceCFrame, sourcePart.Size, block)
 			newPart.Anchored = sourcePart.Anchored
 			newPart.CanCollide = sourcePart.CanCollide
 			if sourcePart.Parent and sourcePart.Parent:IsA("Model") and sourcePart.Parent.Name == "CustomGroupModel" then
@@ -4176,12 +4409,16 @@ UserInputService.InputEnded:Connect(function(input)
 	end
 end)
 
--- Makes the small / medium / large blocks of other players solid for you. Stops when the script is run again
+-- Makes the blocks of other players solid for you. Stops when the script is run again
 Editor.runToken = {}
 shared.BuildToolsRunToken = Editor.runToken
 
 task.spawn(function()
-	for _, blockId in ipairs(Editor.blockIds) do
+	local blockIds = {Editor.tntId}
+	for _, blockType in ipairs(Editor.blockTypes) do
+		table.insert(blockIds, blockType.Id)
+	end
+	for _, blockId in ipairs(blockIds) do
 		pcall(function()
 			for _, object in ipairs(game:GetObjects("rbxassetid://" .. blockId)) do
 				local accessory = object:IsA("Accessory") and object or object:FindFirstChildWhichIsA("Accessory", true)
