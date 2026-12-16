@@ -471,6 +471,20 @@ local Editor = {
 	blockIds = {"18823049344", "18824002712", "18823355598"}, -- small, medium, large
 	blockMeshes = {},
 	standParts = {},
+	animLength = 5, -- seconds
+	animStep = 0.05,
+	maxKeyframes = 100,
+	animEasing = "Linear",
+	animTool = "Move",
+	tracks = {},
+	posed = {},
+	copied = {},
+	ghosts = {},
+	showGhosts = false,
+	maxGhostKeyframes = 10,
+	selectLock = false,
+	lockedSelection = false, -- picked with Select Lock, stays until it is unselected
+	saveFolder = "F3X_BTools", -- in the workspace folder of the executor
 }
 
 local toolAnimation = Instance.new("Animation")
@@ -954,6 +968,15 @@ function Editor.newNumberBox(parent, name, label, x, y, labelWidth, key, onChang
 	return holder
 end
 
+Editor.animateButton, Editor.animateStroke = Editor.newButton(leftFrame, "AnimateButton", "Animate", 0, -55, 70, 11)
+Editor.lockButton, Editor.lockStroke = Editor.newButton(leftFrame, "SelectLockButton", "Select Lock", 0, -20, 70, 11)
+do
+	-- the buttons go from -55 to 282, kept centered and made smaller on small screens
+	local scale = Instance.new("UIScale")
+	scale.Scale = math.max(0.5, math.min(1, currentCamera.ViewportSize.Y / 440))
+	scale.Parent = leftFrame
+	leftFrame.Position = UDim2.new(0.05, -25, 0.5, -113 * scale.Scale)
+end
 Editor.spinButton, Editor.spinStroke = Editor.newButton(leftFrame, "SpinButton", "Spin", 0, 190, 70, 11)
 Editor.undoButton = Editor.newButton(leftFrame, "UndoButton", "Undo", 0, 225, 70, 11)
 Editor.redoButton = Editor.newButton(leftFrame, "RedoButton", "Redo", 0, 260, 70, 11)
@@ -973,6 +996,8 @@ Editor.rotateStepHolder = Editor.newNumberBox(sideFrame, "RotateStepBox", "Degre
 Editor.overlayGui = Instance.new("ScreenGui")
 Editor.overlayGui.Name = "BuildSelectionGui"
 Editor.overlayGui.IgnoreGuiInset = true
+Editor.overlayGui.DisplayOrder = 5 -- above the touch controls, below the buttons of this script
+customBuildingGui.DisplayOrder = 10
 Editor.overlayGui.Parent = localPlayer:WaitForChild("PlayerGui")
 Editor.dragFrame = Instance.new("Frame")
 Editor.dragFrame.Name = "DragFrame"
@@ -981,7 +1006,17 @@ Editor.dragFrame.BackgroundTransparency = 0.75
 Editor.dragFrame.BorderColor3 = Color3.fromRGB(0, 120, 255)
 Editor.dragFrame.BorderSizePixel = 1
 Editor.dragFrame.Visible = false
+Editor.dragFrame.ZIndex = 2
 Editor.dragFrame.Parent = Editor.overlayGui
+
+-- Covers the screen while Select Lock is on, so dragging a finger selects instead of turning the camera
+Editor.touchCatcher = Instance.new("Frame")
+Editor.touchCatcher.Name = "TouchCatcher"
+Editor.touchCatcher.Size = UDim2.new(1, 0, 1, 0)
+Editor.touchCatcher.BackgroundTransparency = 1
+Editor.touchCatcher.Active = true
+Editor.touchCatcher.Visible = false
+Editor.touchCatcher.Parent = Editor.overlayGui
 
 local function getTargetSize(object)
 	if object:IsA("Model") then
@@ -1055,6 +1090,10 @@ local function deleteAllBlocks()
 	Editor.spinners = {}
 	Editor.undoStack = {}
 	Editor.redoStack = {}
+	Editor.closeAnimation()
+	Editor.lastAnim = nil
+	Editor.tracks = {}
+	Editor.posed = {}
 	clearVisualBoxes()
 	for _, placed in pairs(placedBlocks) do
 		if placed.Part then
@@ -1102,7 +1141,7 @@ local function updateVisualBoxes()
 			descendant:Destroy()
 		end
 	end
-	if currentMode == "None" or currentMode == "Build" or currentMode == "Move" or currentMode == "Rotate" then
+	if currentMode == "None" or currentMode == "Build" or currentMode == "Move" or currentMode == "Rotate" or currentMode == "Animate" then
 		return
 	end
 	for _, object in ipairs(workspace:GetChildren()) do
@@ -1160,8 +1199,8 @@ local function updateUI()
 		leftFrame.Visible = true
 	end
 	buildStroke.Color = currentMode == "Build" and Color3.fromRGB(0, 120, 255) or Color3.fromRGB(0, 0, 0)
-	moveStroke.Color = currentMode == "Move" and Color3.fromRGB(0, 120, 255) or Color3.fromRGB(0, 0, 0)
-	rotateStroke.Color = currentMode == "Rotate" and Color3.fromRGB(0, 120, 255) or Color3.fromRGB(0, 0, 0)
+	moveStroke.Color = Editor.handleMode() == "Move" and Color3.fromRGB(0, 120, 255) or Color3.fromRGB(0, 0, 0)
+	rotateStroke.Color = Editor.handleMode() == "Rotate" and Color3.fromRGB(0, 120, 255) or Color3.fromRGB(0, 0, 0)
 	anchorStroke.Color = currentMode == "Anchor" and Color3.fromRGB(0, 120, 255) or Color3.fromRGB(0, 0, 0)
 	groupStroke.Color = currentMode == "Group" and Color3.fromRGB(0, 120, 255) or Color3.fromRGB(0, 0, 0)
 	copyStroke.Color = currentMode == "Copy" and Color3.fromRGB(0, 120, 255) or Color3.fromRGB(0, 0, 0)
@@ -1174,18 +1213,27 @@ local function updateUI()
 	copyAllButton.Visible = currentMode == "Copy"
 	collisionAllButton.Visible = currentMode == "Collision"
 	axisButton.Visible = currentMode == "Mirror"
-	autoRotateButton.Visible = currentMode == "Move"
+	autoRotateButton.Visible = Editor.handleMode() == "Move"
 	Editor.spinStroke.Color = currentMode == "Spin" and Color3.fromRGB(0, 120, 255) or Color3.fromRGB(0, 0, 0)
 	Editor.spinSpeedHolder.Visible = currentMode == "Spin"
-	Editor.moveStepHolder.Visible = currentMode == "Move"
-	Editor.rotateStepHolder.Visible = currentMode == "Rotate"
+	Editor.moveStepHolder.Visible = Editor.handleMode() == "Move"
+	Editor.rotateStepHolder.Visible = Editor.handleMode() == "Rotate"
 	for axis, entry in pairs(Editor.axisButtons) do
 		entry.Button.Visible = currentMode == "Spin"
 		entry.Stroke.Color = Editor.spinAxes[axis] and Color3.fromRGB(0, 120, 255) or Color3.fromRGB(0, 0, 0)
 	end
-	-- switching between Move and Rotate keeps the selection
-	local keepsSelection = (currentMode == "Move" or currentMode == "Rotate") and (Editor.shownMode == "Move" or Editor.shownMode == "Rotate")
-	if currentMode == "None" or currentMode ~= Editor.shownMode and not keepsSelection then
+	Editor.animateStroke.Color = currentMode == "Animate" and Color3.fromRGB(0, 120, 255) or Color3.fromRGB(0, 0, 0)
+	if Editor.anim and currentMode ~= "Animate" then
+		Editor.endDrag()
+		Editor.closeAnimation()
+	end
+	-- switching between Move, Rotate and Animate keeps the selection
+	local keepers = {Move = true, Rotate = true, Animate = true}
+	local keepsSelection = keepers[currentMode] and keepers[Editor.shownMode or "None"]
+	if not toolEquipped then
+		Editor.setSelectLock(false)
+		Editor.setSelection({})
+	elseif not Editor.lockedSelection and (currentMode == "None" or currentMode ~= Editor.shownMode and not keepsSelection) then
 		Editor.setSelection({})
 	else
 		Editor.refreshHandles()
@@ -1389,6 +1437,9 @@ function Editor.setSelection(targets)
 		end
 	end
 	Editor.selection = selection
+	if #selection == 0 then
+		Editor.lockedSelection = false
+	end
 	for target, box in pairs(Editor.selectionBoxes) do
 		if not table.find(selection, target) then
 			box:Destroy()
@@ -1580,7 +1631,7 @@ function Editor.updateProxy()
 		proxy.Parent = workspace
 	end
 	local frame = Editor.getFrame()
-	if currentMode == "Move" and not autoRotateEnabled then
+	if Editor.handleMode() == "Move" and not autoRotateEnabled then
 		frame = CFrame.new(frame.Position)
 	end
 	-- as big as the selection, so the arrows and circles sit around it
@@ -1600,15 +1651,21 @@ function Editor.updateProxy()
 end
 
 function Editor.beginDrag()
-	if Editor.drag or #Editor.selection == 0 then
+	if Editor.drag or Editor.selectLock or #Editor.selection == 0 then
 		return
 	end
+	if Editor.anim and Editor.animPlaying then
+		Editor.setAnimTime(Editor.anim.Time)
+	end
 	local _, frame = Editor.updateProxy()
-	local drag = {Frame = frame, Parts = {}, Targets = {}, Amount = 0}
+	local drag = {Frame = frame, Parts = {}, Targets = {}, Anims = {}, Amount = 0}
 	for _, target in ipairs(Editor.selection) do
 		drag.Targets[target] = true
 		for _, part in ipairs(Editor.getParts(target, true)) do
 			table.insert(drag.Parts, {Part = part, Start = part.CFrame})
+			if Editor.tracks[part] then
+				drag.Anims[Editor.tracks[part].Anim] = true
+			end
 		end
 	end
 	Editor.drag = drag
@@ -1634,14 +1691,32 @@ function Editor.endDrag()
 		currentHumanoid.JumpPower = savedJumpPower > 0 and savedJumpPower or 50
 	end
 	currentCamera.CameraType = Enum.CameraType.Custom
-	if drag.Amount ~= 0 then
+	if drag.Amount ~= 0 and Editor.anim then
+		-- in the animation editor a move only changes the keyframe
+		local moved = {}
+		for _, entry in ipairs(drag.Parts) do
+			if entry.Part.Parent and entry.Part.Name ~= "CenterProxyPart" then
+				moved[entry.Part] = entry.Part.CFrame
+			end
+			entry.Part.CFrame = entry.Start
+		end
+		if Editor.canKey() then
+			Editor.doAction(Editor.setPoses, moved)
+		end
+		Editor.refreshTimeline()
+	elseif drag.Amount ~= 0 then
 		local changes = {}
 		for _, entry in ipairs(drag.Parts) do
 			if entry.Part.Parent and entry.Part.Name ~= "CenterProxyPart" then
-				table.insert(changes, {Part = entry.Part, Before = {CFrame = entry.Start}, After = {CFrame = entry.Part.CFrame}})
+				local track = Editor.tracks[entry.Part] or false
+				table.insert(changes, {Part = entry.Part, Before = {CFrame = entry.Start, Track = track}, After = {CFrame = entry.Part.CFrame}})
 			end
 		end
-		Editor.record({Parts = changes, Spinners = {}})
+		Editor.syncTracks()
+		for _, change in ipairs(changes) do
+			change.After.Track = Editor.tracks[change.Part] or false
+		end
+		Editor.record({Parts = changes, Spinners = {}, Anims = {}})
 	end
 	for target in pairs(drag.Targets) do
 		if target.Parent then
@@ -1659,11 +1734,12 @@ function Editor.refreshHandles()
 	Editor.endDrag()
 	clearMoveHandles()
 	clearRotateHandles()
-	if #Editor.selection == 0 or currentMode ~= "Move" and currentMode ~= "Rotate" then
+	local mode = Editor.handleMode()
+	if #Editor.selection == 0 or mode ~= "Move" and mode ~= "Rotate" then
 		return
 	end
 	local proxy = Editor.updateProxy()
-	if currentMode == "Move" then
+	if mode == "Move" then
 		moveHandles = Instance.new("Handles")
 		moveHandles.Color3 = Color3.fromRGB(255, 235, 60)
 		moveHandles.Style = Enum.HandlesStyle.Movement
@@ -1715,9 +1791,16 @@ function Editor.record(entry)
 	Editor.redoStack = {}
 end
 
--- Everything undo can bring back: every placed block and every spin
+-- Everything undo can bring back: every placed block, every spin and every animation
 function Editor.takeSnapshot()
-	local snapshot = {Parts = {}, Spinners = {}}
+	Editor.syncTracks()
+	local snapshot = {Parts = {}, Spinners = {}, Anims = {}}
+	if Editor.anim then
+		snapshot.Anims[Editor.anim] = Editor.anim.Keyframes
+	end
+	for _, track in pairs(Editor.tracks) do
+		snapshot.Anims[track.Anim] = track.Anim.Keyframes
+	end
 	for handle, placed in pairs(placedBlocks) do
 		local part = placed.Part
 		if part and part:IsDescendantOf(workspace) then
@@ -1727,6 +1810,7 @@ function Editor.takeSnapshot()
 				Anchored = part.Anchored,
 				CanCollide = part.CanCollide,
 				Group = part.Parent, -- the group, or workspace
+				Track = Editor.tracks[part] or false,
 			}
 		end
 	end
@@ -1742,9 +1826,11 @@ end
 function Editor.doAction(action, ...)
 	Editor.endDrag()
 	local before = Editor.takeSnapshot()
+	local entry = {Parts = {}, Spinners = {}, Anims = {}, Anim = Editor.anim, AnimTime = Editor.anim and Editor.anim.Time}
+	Editor.copied = {}
 	action(...)
+	Editor.copyTracks(Editor.copied)
 	local after = Editor.takeSnapshot()
-	local entry = {Parts = {}, Spinners = {}}
 	local changes = {}
 
 	local function getChange(part)
@@ -1762,13 +1848,13 @@ function Editor.doAction(action, ...)
 			change.Before = old
 			change.After = false
 		else
-			for _, key in ipairs({"CFrame", "Anchored", "CanCollide", "Group"}) do
+			for _, key in ipairs({"CFrame", "Anchored", "CanCollide", "Group", "Track"}) do
 				if old[key] ~= new[key] then
 					local change = getChange(part)
 					change.Before[key] = old[key]
 					change.After[key] = new[key]
-					if key == "Anchored" then
-						-- an unanchored block falls, undo puts it back where it was
+					if key == "Anchored" or key == "Track" then
+						-- an unanchored block falls and an animated one moves, undo puts it back where it was
 						change.Before.CFrame = old.CFrame
 						change.After.CFrame = new.CFrame
 					end
@@ -1810,7 +1896,13 @@ function Editor.doAction(action, ...)
 		end
 	end
 
-	if #entry.Parts > 0 or #entry.Spinners > 0 then
+	for anim, keyframes in pairs(before.Anims) do
+		if after.Anims[anim] and after.Anims[anim] ~= keyframes then
+			table.insert(entry.Anims, {Anim = anim, Before = keyframes, After = after.Anims[anim]})
+		end
+	end
+
+	if #entry.Parts > 0 or #entry.Spinners > 0 or #entry.Anims > 0 then
 		Editor.record(entry)
 	end
 end
@@ -1877,6 +1969,12 @@ function Editor.applyEntry(entry, key)
 		end
 	end
 
+	Editor.syncTracks()
+	for _, change in ipairs(entry.Anims) do
+		change.Anim.Keyframes = change[key]
+		applied = true
+	end
+
 	-- removing first frees the hats needed by the blocks that come back
 	for _, change in ipairs(entry.Parts) do
 		if change[key] == false and Editor.findBlock(change.Part) then
@@ -1916,6 +2014,9 @@ function Editor.applyEntry(entry, key)
 					if state.CanCollide ~= nil then
 						part.CanCollide = state.CanCollide
 					end
+					if state.Track ~= nil then
+						Editor.tracks[part] = state.Track or nil
+					end
 					if state.CFrame then
 						part.CFrame = state.CFrame
 					end
@@ -1947,6 +2048,18 @@ function Editor.applyEntry(entry, key)
 			applied = true
 		end
 	end
+	-- animated blocks go to where their animation is right now
+	if Editor.anim and Editor.anim == entry.Anim then
+		Editor.anim.Time = entry.AnimTime
+		Editor.animPlaying = false
+	end
+	local shown = {}
+	for _, track in pairs(Editor.tracks) do
+		if not shown[track.Anim] then
+			shown[track.Anim] = true
+			Editor.showPose(track.Anim)
+		end
+	end
 	if missing > 0 then
 		NotificationLibrary:Notify({
 			Title = "Not Enough Blocks",
@@ -1958,13 +2071,26 @@ function Editor.applyEntry(entry, key)
 	return applied
 end
 
+function Editor.hasBlocks(anim)
+	for part in pairs(anim.Keyframes[1].Poses) do
+		if part.Parent then
+			return true
+		end
+	end
+	return false
+end
+
 function Editor.stepHistory(from, to, key)
 	Editor.endDrag()
 	while #from > 0 do
 		local entry = table.remove(from)
 		if Editor.applyEntry(entry, key) then
 			table.insert(to, entry)
+			if Editor.anim and not Editor.hasBlocks(Editor.anim) then
+				Editor.openAnimation({}) -- the blocks of the opened animation are gone
+			end
 			Editor.setSelection(Editor.selection)
+			Editor.refreshTimeline()
 			updateVisualBoxes()
 			return
 		end
@@ -2062,6 +2188,7 @@ local function copyObject(part)
 			}
 
 			block.Placed = true
+			Editor.copied[sourcePart] = newPart
 			newObject = newGroup or newPart
 		end
 	end
@@ -2129,6 +2256,9 @@ end
 -- A normal click / tap. Clicking something that is selected applies the mode to the whole selection
 function Editor.click(target)
 	if currentMode == "None" then
+		if Editor.lockedSelection and not resolveTarget(target) then
+			Editor.setSelection({})
+		end
 		return
 	end
 	if currentMode == "Build" then
@@ -2141,13 +2271,24 @@ function Editor.click(target)
 		return
 	end
 	local targets = {object}
+	if not Editor.isSelected(object) then
+		Editor.lockedSelection = false
+	end
 	if Editor.isSelected(object) then
 		Editor.setSelection(Editor.selection)
 		targets = Editor.selection
+	elseif currentMode == "Animate" then
+		local anim = Editor.getLiveAnim(Editor.getParts(object)[1])
+		if anim and anim ~= Editor.anim then
+			Editor.openAnimation({}, anim)
+		end
+		Editor.setSelection(targets)
+	elseif currentMode == "Move" or currentMode == "Rotate" then
+		Editor.setSelection(Editor.withAnimation(object))
 	else
 		Editor.setSelection(targets)
 	end
-	if currentMode == "Move" or currentMode == "Rotate" then
+	if currentMode == "Move" or currentMode == "Rotate" or currentMode == "Animate" then
 		return
 	end
 	Editor.batching = true
@@ -2196,6 +2337,17 @@ function Editor.click(target)
 	updateVisualBoxes()
 end
 
+function Editor.clickAction(target)
+	if Editor.selectLock then
+		return -- clicks only select, see Editor.finishBox
+	end
+	if currentMode == "Animate" then
+		Editor.click(target) -- only selects
+	else
+		Editor.doAction(Editor.click, target)
+	end
+end
+
 -- Copies everything selected and selects the copies instead, ready to be moved or rotated
 function Editor.copySelection()
 	local copies = {}
@@ -2219,6 +2371,1050 @@ function Editor.copySelection()
 	end
 	Editor.setSelection(copies)
 end
+
+---------------------------------------------------------------- Animations
+-- A block in an animation has a track {Anim, Root}. Its place in the world is Root * pose, where the
+-- pose comes from the keyframes, so moving the block only changes Root and the animation goes with it.
+-- Keyframe lists and tracks are never changed, only replaced, which lets undo simply remember the old ones.
+
+function Editor.notify(title, desc, kind)
+	NotificationLibrary:Notify({Title = title, Desc = desc, Type = kind or "Warn", Duration = 5})
+end
+
+function Editor.handleMode()
+	if currentMode == "Animate" then
+		return Editor.animTool
+	end
+	return currentMode
+end
+
+function Editor.sameCFrame(a, b)
+	local first, second = {a:GetComponents()}, {b:GetComponents()}
+	for index = 1, 12 do
+		if math.abs(first[index] - second[index]) > (index <= 3 and 0.02 or 0.002) then
+			return false
+		end
+	end
+	return true
+end
+
+-- Blocks that turn together between two keyframes are moved as one piece, so they keep their shape
+function Editor.getPieces(anim, index)
+	if not anim.Cache or anim.Cache.Keyframes ~= anim.Keyframes then
+		anim.Cache = {Keyframes = anim.Keyframes}
+	end
+	if anim.Cache[index] then
+		return anim.Cache[index]
+	end
+	local pieces = {}
+	local goals = anim.Keyframes[index + 1].Poses
+	for part, start in pairs(anim.Keyframes[index].Poses) do
+		local found
+		for _, piece in ipairs(pieces) do
+			if Editor.sameCFrame(piece.Change * start, goals[part]) then
+				found = piece
+				break
+			end
+		end
+		if not found then
+			found = {Change = goals[part] * start:Inverse(), Starts = {}, Sum = Vector3.new(0, 0, 0), Count = 0}
+			table.insert(pieces, found)
+		end
+		found.Starts[part] = start
+		found.Sum = found.Sum + start.Position
+		found.Count = found.Count + 1
+	end
+	for _, piece in ipairs(pieces) do
+		piece.From = CFrame.new(piece.Sum / piece.Count)
+		piece.To = piece.Change * piece.From
+		piece.FromInverse = piece.From:Inverse()
+	end
+	anim.Cache[index] = pieces
+	return pieces
+end
+
+-- The pose of every block at the current time of the animation
+function Editor.getPoses(anim)
+	if anim.Poses and anim.PosesOf == anim.Keyframes and anim.PosesTime == anim.Time then
+		return anim.Poses
+	end
+	local keyframes = anim.Keyframes
+	local index = 1
+	for i, keyframe in ipairs(keyframes) do
+		if keyframe.Time <= anim.Time + 0.0001 then
+			index = i
+		end
+	end
+	local current, following = keyframes[index], keyframes[index + 1]
+	local poses = current.Poses
+	if following and following.Easing ~= "Instant" and anim.Time > current.Time + 0.0001 then
+		local alpha = (anim.Time - current.Time) / (following.Time - current.Time)
+		if following.Easing == "Cubic" then
+			alpha = alpha < 0.5 and 4 * alpha ^ 3 or 1 - (2 - 2 * alpha) ^ 3 / 2
+		end
+		poses = {}
+		for _, piece in ipairs(Editor.getPieces(anim, index)) do
+			local change = piece.From:Lerp(piece.To, alpha) * piece.FromInverse
+			for part, start in pairs(piece.Starts) do
+				poses[part] = change * start
+			end
+		end
+	end
+	anim.Poses, anim.PosesOf, anim.PosesTime = poses, keyframes, anim.Time
+	return poses
+end
+
+function Editor.getAnimParts(anim)
+	local parts = {}
+	for part in pairs(anim.Keyframes[1].Poses) do
+		if part.Parent and Editor.tracks[part] and Editor.tracks[part].Anim == anim then
+			table.insert(parts, part)
+		end
+	end
+	return parts
+end
+
+-- The animation a block plays. One keyframe is not an animation yet
+function Editor.getLiveAnim(part)
+	local track = Editor.tracks[part]
+	if track and #track.Anim.Keyframes > 1 then
+		return track.Anim
+	end
+	return nil
+end
+
+function Editor.isSpinning(part)
+	return Editor.spinners[part] ~= nil or Editor.spinners[part.Parent] ~= nil
+end
+
+function Editor.stopSpinning(part)
+	Editor.spinners[part] = nil
+	Editor.spinners[part.Parent] = nil
+end
+
+function Editor.showPose(anim)
+	for part, pose in pairs(Editor.getPoses(anim)) do
+		local track = Editor.tracks[part]
+		if track and track.Anim == anim and part.Parent and part.Anchored and not Editor.isSpinning(part) then
+			part.CFrame = track.Root * pose
+			Editor.posed[part] = part.CFrame
+		end
+	end
+end
+
+-- Blocks that were moved by anything else (a tool, spin, falling) go on animating from where they are now
+function Editor.syncTracks()
+	for part, track in pairs(Editor.tracks) do
+		local frozen = Editor.drag and Editor.drag.Anims[track.Anim]
+		if part.Parent and part.Anchored and not frozen and part.CFrame ~= Editor.posed[part] then
+			local pose = Editor.getPoses(track.Anim)[part]
+			if pose then
+				Editor.tracks[part] = {Anim = track.Anim, Root = part.CFrame * pose:Inverse()}
+				Editor.posed[part] = part.CFrame
+			end
+		end
+	end
+end
+
+-- The stretches of the timeline that are really played: from the first to the last keyframe, without the
+-- time before an Instant keyframe. A keyframe nothing moves to is shown for one step, or it would never be seen
+function Editor.getPlan(anim)
+	if anim.Plan and anim.Plan.Keyframes == anim.Keyframes then
+		return anim.Plan
+	end
+	local keyframes = anim.Keyframes
+	local plan = {Keyframes = keyframes, Length = 0}
+
+	local function add(from, to, length)
+		table.insert(plan, {From = from, To = to, Start = plan.Length, Length = length})
+		plan.Length = plan.Length + length
+	end
+
+	for index, keyframe in ipairs(keyframes) do
+		local following = keyframes[index + 1]
+		if following and following.Easing ~= "Instant" then
+			add(keyframe.Time, following.Time, following.Time - keyframe.Time)
+		elseif keyframe.Easing == "Instant" or index == 1 then
+			add(keyframe.Time, keyframe.Time, Editor.animStep)
+		end
+	end
+	anim.Plan = plan
+	return plan
+end
+
+function Editor.advance(anim, deltaTime)
+	local plan = Editor.getPlan(anim)
+	if anim.ClockOf ~= anim.Keyframes or anim.ClockTime ~= anim.Time then
+		-- the time was changed by the timeline or undo, go on from there
+		anim.Clock = 0
+		for index, piece in ipairs(plan) do
+			if anim.Time > piece.From - 0.0001 then
+				anim.Clock = piece.Start + math.min(anim.Time - piece.From, piece.Length)
+				if anim.Time > piece.To + 0.0001 and plan[index + 1] then
+					anim.Clock = plan[index + 1].Start
+				end
+			end
+		end
+	end
+	anim.Clock = (anim.Clock + deltaTime) % plan.Length
+	for _, piece in ipairs(plan) do
+		if anim.Clock >= piece.Start then
+			anim.Time = math.min(piece.From + anim.Clock - piece.Start, piece.To)
+		end
+	end
+	anim.ClockOf, anim.ClockTime = anim.Keyframes, anim.Time
+end
+
+function Editor.stepAnimations(deltaTime)
+	if not next(Editor.tracks) then
+		return
+	end
+	Editor.syncTracks()
+	local anims = {}
+	for part, track in pairs(Editor.tracks) do
+		if part.Parent and #track.Anim.Keyframes > 1 then
+			anims[track.Anim] = true
+		end
+	end
+	for anim in pairs(anims) do
+		local paused
+		if Editor.anim then
+			-- with the window open only the animation in it can play, so Play / Stop always matches what you see
+			paused = anim ~= Editor.anim or not Editor.animPlaying
+		else
+			paused = anim.Stopped
+		end
+		if not paused and not (Editor.drag and Editor.drag.Anims[anim]) then
+			Editor.advance(anim, deltaTime)
+			Editor.showPose(anim)
+			if anim == Editor.anim then
+				Editor.refreshPlayhead()
+			end
+		end
+	end
+	-- the arrows / circles follow what is selected
+	if not Editor.drag and (currentMode == "Move" or currentMode == "Rotate" or Editor.animPlaying) then
+		for _, target in ipairs(Editor.selection) do
+			local part = Editor.getParts(target)[1]
+			if part and Editor.getLiveAnim(part) then
+				Editor.updateProxy()
+				break
+			end
+		end
+	end
+end
+
+-- Clicking one block of an animation with Move or Rotate picks all of it
+function Editor.withAnimation(object)
+	local targets = {object}
+	for _, part in ipairs(Editor.getParts(object)) do
+		local anim = Editor.getLiveAnim(part)
+		if anim then
+			for _, other in ipairs(Editor.getAnimParts(anim)) do
+				table.insert(targets, other)
+			end
+			break
+		end
+	end
+	return targets
+end
+
+-- Copies of animated blocks get a copy of the animation. copied: original -> copy
+function Editor.copyTracks(copied)
+	local newAnims = {}
+	for source, copy in pairs(copied) do
+		local anim = Editor.getLiveAnim(source)
+		if anim then
+			if not newAnims[anim] then
+				local keyframes = {}
+				for index, keyframe in ipairs(anim.Keyframes) do
+					keyframes[index] = {Time = keyframe.Time, Easing = keyframe.Easing, Poses = {}}
+				end
+				newAnims[anim] = {Time = anim.Time, Stopped = anim.Stopped, Keyframes = keyframes, Clock = anim.Clock, ClockTime = anim.ClockTime, ClockOf = keyframes}
+			end
+			for index, keyframe in ipairs(anim.Keyframes) do
+				newAnims[anim].Keyframes[index].Poses[copy] = keyframe.Poses[source]
+			end
+			Editor.tracks[copy] = {Anim = newAnims[anim], Root = Editor.tracks[source].Root}
+			Editor.posed[copy] = Editor.posed[source]
+		end
+	end
+end
+
+------------------------------ Keyframes (the functions that change something run through Editor.doAction)
+
+function Editor.keyframeAt(anim, time)
+	for index, keyframe in ipairs(anim.Keyframes) do
+		if math.abs(keyframe.Time - time) < 0.001 then
+			return index
+		end
+	end
+	return nil
+end
+
+function Editor.canKey()
+	if Editor.keyframeAt(Editor.anim, Editor.anim.Time) or #Editor.anim.Keyframes < Editor.maxKeyframes then
+		return true
+	end
+	Editor.notify("Too Many Keyframes", "The limit is " .. Editor.maxKeyframes .. ", delete one first")
+	return false
+end
+
+-- The blocks only become part of the animation once something is really changed
+function Editor.bindAnimation()
+	local anim = Editor.anim
+	for part in pairs(anim.Keyframes[1].Poses) do
+		local track = Editor.tracks[part]
+		if part.Parent and (not track or track.Anim ~= anim) then
+			Editor.tracks[part] = {Anim = anim, Root = CFrame.new()}
+			part.Anchored = true
+		end
+	end
+	Editor.showPose(anim)
+end
+
+function Editor.addKeyframe()
+	local anim = Editor.anim
+	Editor.bindAnimation()
+	if Editor.keyframeAt(anim, anim.Time) then
+		return
+	end
+	local keyframes = {{Time = anim.Time, Easing = Editor.animEasing, Poses = Editor.getPoses(anim)}}
+	for _, keyframe in ipairs(anim.Keyframes) do
+		table.insert(keyframes, keyframe)
+	end
+	table.sort(keyframes, function(a, b)
+		return a.Time < b.Time
+	end)
+	anim.Keyframes = keyframes
+end
+
+function Editor.deleteKeyframe()
+	local removed = Editor.keyframeAt(Editor.anim, Editor.anim.Time)
+	local keyframes = {}
+	for index, keyframe in ipairs(Editor.anim.Keyframes) do
+		if index ~= removed then
+			table.insert(keyframes, keyframe)
+		end
+	end
+	Editor.anim.Keyframes = keyframes
+	Editor.showPose(Editor.anim)
+end
+
+function Editor.clearKeyframes()
+	Editor.anim.Keyframes = {{Time = 0, Easing = "Linear", Poses = Editor.anim.Keyframes[1].Poses}}
+	Editor.showPose(Editor.anim)
+end
+
+function Editor.setEasing(easing)
+	local anim = Editor.anim
+	local changed = Editor.keyframeAt(anim, anim.Time)
+	Editor.bindAnimation()
+	local keyframes = {}
+	for index, keyframe in ipairs(anim.Keyframes) do
+		keyframes[index] = index == changed and {Time = keyframe.Time, Easing = easing, Poses = keyframe.Poses} or keyframe
+	end
+	anim.Keyframes = keyframes
+end
+
+-- Puts the moved blocks in the keyframe at the current time. moved: block -> new CFrame
+function Editor.setPoses(moved)
+	local anim = Editor.anim
+	Editor.addKeyframe()
+	local joined = {}
+	for part in pairs(moved) do
+		if not Editor.tracks[part] or Editor.tracks[part].Anim ~= anim then
+			if Editor.getLiveAnim(part) then
+				moved[part] = nil -- belongs to another animation
+			else
+				joined[part] = part.CFrame
+				Editor.tracks[part] = {Anim = anim, Root = CFrame.new()}
+				part.Anchored = true
+			end
+		end
+	end
+	local current = Editor.keyframeAt(anim, anim.Time)
+	local keyframes = {}
+	for index, keyframe in ipairs(anim.Keyframes) do
+		local poses = {}
+		for part, pose in pairs(keyframe.Poses) do
+			poses[part] = pose
+		end
+		for part, pose in pairs(joined) do
+			poses[part] = pose
+		end
+		if index == current then
+			for part, cframe in pairs(moved) do
+				Editor.stopSpinning(part)
+				poses[part] = Editor.tracks[part].Root:ToObjectSpace(cframe)
+			end
+		end
+		if index == current or next(joined) then
+			keyframes[index] = {Time = keyframe.Time, Easing = keyframe.Easing, Poses = poses}
+		else
+			keyframes[index] = keyframe
+		end
+	end
+	anim.Keyframes = keyframes
+	Editor.showPose(anim)
+end
+
+------------------------------ Editor window
+
+function Editor.newGhost()
+	local ghost = blocks[1].Handle:Clone()
+	for _, child in ipairs(ghost:GetChildren()) do
+		if not child:IsA("SpecialMesh") then
+			child:Destroy()
+		end
+	end
+	ghost.Name = "AnimationGhost"
+	ghost.Anchored = true
+	ghost.CanCollide = false
+	ghost.CanTouch = false
+	ghost.CanQuery = false
+	ghost.Transparency = 0.75
+	return ghost
+end
+
+-- See-through copies (only for you) of where the blocks were in the keyframes before the current time
+function Editor.refreshGhosts()
+	local used = 0
+	local anim = Editor.anim
+	if anim and Editor.showGhosts and not Editor.animPlaying and #blocks > 0 then
+		local poses = Editor.getPoses(anim)
+		local shown = {}
+		local last = 0
+		for index, keyframe in ipairs(anim.Keyframes) do
+			if keyframe.Time < anim.Time - 0.001 then
+				last = index
+			end
+		end
+		for index, keyframe in ipairs(anim.Keyframes) do
+			-- only the closest ones, many blocks with many keyframes would lag
+			if index <= last and index > last - Editor.maxGhostKeyframes then
+				for part, pose in pairs(keyframe.Poses) do
+					local track = Editor.tracks[part]
+					if part.Parent and track and track.Anim == anim then
+						-- one ghost per place, and none inside the block itself
+						local places = shown[part] or {poses[part]}
+						shown[part] = places
+						local isNew = true
+						for _, place in ipairs(places) do
+							isNew = isNew and not Editor.sameCFrame(place, pose)
+						end
+						if isNew then
+							table.insert(places, pose)
+							used = used + 1
+							local ghost = Editor.ghosts[used] or Editor.newGhost()
+							Editor.ghosts[used] = ghost
+							ghost.CFrame = track.Root * pose
+							ghost.Parent = workspace
+						end
+					end
+				end
+			end
+		end
+	end
+	for index = #Editor.ghosts, used + 1, -1 do
+		Editor.ghosts[index]:Destroy()
+		Editor.ghosts[index] = nil
+	end
+end
+
+function Editor.refreshPlayhead()
+	local anim = Editor.anim
+	Editor.playhead.Position = UDim2.new(anim.Time / Editor.animLength, -1, 0, -4)
+	Editor.timeLabel.Text = string.format("%.2fs / %.0fs     %d / %d keyframes", anim.Time, Editor.animLength, #anim.Keyframes, Editor.maxKeyframes)
+end
+
+function Editor.refreshTimeline()
+	local anim = Editor.anim
+	if not anim then
+		return
+	end
+	local current = not Editor.animPlaying and Editor.keyframeAt(anim, anim.Time)
+	for index, marker in ipairs(Editor.keyMarkers) do
+		local keyframe = anim.Keyframes[index]
+		marker.Visible = keyframe ~= nil
+		if keyframe then
+			marker.Position = UDim2.new(keyframe.Time / Editor.animLength, -4, 0.5, -4)
+			marker.BackgroundColor3 = index == current and Color3.fromRGB(0, 120, 255) or Color3.fromRGB(255, 235, 60)
+		end
+	end
+	local easing = current and current > 1 and anim.Keyframes[current].Easing or Editor.animEasing
+	for name, stroke in pairs(Editor.easingStrokes) do
+		stroke.Color = name == easing and Color3.fromRGB(0, 120, 255) or Color3.fromRGB(0, 0, 0)
+	end
+	Editor.playButton.Text = Editor.animPlaying and "Stop" or "Play"
+	Editor.ghostStroke.Color = Editor.showGhosts and Color3.fromRGB(0, 120, 255) or Color3.fromRGB(0, 0, 0)
+	Editor.refreshGhosts()
+	Editor.refreshPlayhead()
+end
+
+function Editor.setAnimTime(time)
+	local anim = Editor.anim
+	if not anim then
+		return
+	end
+	Editor.endDrag()
+	Editor.animPlaying = false
+	time = math.max(0, math.min(time, Editor.animLength))
+	anim.Time = math.floor(time / Editor.animStep + 0.5) * Editor.animStep
+	Editor.showPose(anim)
+	if #Editor.selection > 0 then
+		Editor.updateProxy()
+	end
+	Editor.refreshTimeline()
+end
+
+-- Opens the animation of the given blocks, or starts a new one for them.
+-- With keepPlaying an animation that is playing goes on playing
+function Editor.openAnimation(targets, anim, keepPlaying)
+	local parts = {}
+	for _, target in ipairs(targets) do
+		for _, part in ipairs(Editor.getParts(target)) do
+			table.insert(parts, part)
+			anim = anim or Editor.getLiveAnim(part)
+		end
+	end
+	if not anim and #parts == 0 then
+		if Editor.lastAnim and #Editor.lastAnim.Keyframes > 1 and #Editor.getAnimParts(Editor.lastAnim) > 0 then
+			anim = Editor.lastAnim
+		else
+			for _, placed in pairs(placedBlocks) do
+				local part = placed.Part
+				if part and part.Parent and not Editor.getLiveAnim(part) and not Editor.isSpinning(part) then
+					table.insert(parts, part)
+				end
+			end
+			if #parts == 0 then
+				for _, placed in pairs(placedBlocks) do
+					anim = anim or placed.Part and Editor.getLiveAnim(placed.Part)
+				end
+			end
+		end
+	end
+	if anim then
+		parts = Editor.getAnimParts(anim)
+	end
+	local spinning = {}
+	for _, part in ipairs(parts) do
+		if Editor.isSpinning(part) then
+			table.insert(spinning, part)
+		end
+	end
+	if #spinning > 0 then
+		Editor.doAction(function()
+			for _, part in ipairs(spinning) do
+				Editor.stopSpinning(part)
+			end
+		end)
+	end
+	if not anim then
+		local poses = {}
+		for _, part in ipairs(parts) do
+			poses[part] = part.CFrame
+		end
+		anim = {Time = 0, Keyframes = {{Time = 0, Easing = "Linear", Poses = poses}}}
+	end
+	Editor.syncTracks()
+	Editor.anim = anim
+	Editor.lastAnim = anim
+	Editor.animPanel.Visible = true
+	if keepPlaying and #anim.Keyframes > 1 and not anim.Stopped then
+		Editor.animPlaying = true
+		Editor.refreshTimeline()
+	else
+		Editor.setAnimTime(0)
+	end
+end
+
+function Editor.closeAnimation()
+	if toolEquipped and Editor.anim and Editor.anim.Stopped and #Editor.anim.Keyframes > 1 then
+		Editor.notify("Animation Stopped", "Open Animate and press Play to start it again", "Info")
+	end
+	Editor.anim = nil
+	Editor.animPlaying = false
+	Editor.scrubbing = false
+	Editor.animPanel.Visible = false
+	Editor.savedList.Visible = false
+	Editor.refreshGhosts()
+end
+
+------------------------------ Saving
+
+function Editor.canSave()
+	if writefile and readfile and isfile and isfolder and makefolder and listfiles then
+		if not isfolder(Editor.saveFolder) then
+			makefolder(Editor.saveFolder)
+		end
+		return true
+	end
+	Editor.notify("Not Supported", "Your executor can't save files", "Error")
+	return false
+end
+
+function Editor.savePath(name)
+	return Editor.saveFolder .. "/" .. name .. ".json"
+end
+
+function Editor.encodeAnimation(anim)
+	local parts, groups, groupCount = {}, {}, 0
+	for part in pairs(anim.Keyframes[1].Poses) do
+		if part.Parent then
+			table.insert(parts, part)
+		end
+	end
+	if #parts == 0 then
+		return nil
+	end
+
+	local function toWorld(part, pose)
+		local track = Editor.tracks[part]
+		return track and track.Anim == anim and track.Root * pose or pose
+	end
+
+	-- saved around the bottom center of the first keyframe
+	local sum, bottom = Vector3.new(0, 0, 0), math.huge
+	for _, part in ipairs(parts) do
+		local cframe = toWorld(part, anim.Keyframes[1].Poses[part])
+		local _, _, _, _, _, _, r10, r11, r12 = cframe:GetComponents()
+		local size = part.Size
+		sum = sum + cframe.Position
+		bottom = math.min(bottom, cframe.Position.Y - (math.abs(r10) * size.X + math.abs(r11) * size.Y + math.abs(r12) * size.Z) / 2)
+	end
+	local origin = CFrame.new(sum.X / #parts, bottom, sum.Z / #parts)
+
+	local data = {Version = 1, Blocks = {}, Keyframes = {}}
+	for index, part in ipairs(parts) do
+		local group = 0
+		if part.Parent:IsA("Model") and part.Parent.Name == "CustomGroupModel" then
+			if not groups[part.Parent] then
+				groupCount = groupCount + 1
+				groups[part.Parent] = groupCount
+			end
+			group = groups[part.Parent]
+		end
+		data.Blocks[index] = {Size = {part.Size.X, part.Size.Y, part.Size.Z}, CanCollide = part.CanCollide, Group = group}
+	end
+	for index, keyframe in ipairs(anim.Keyframes) do
+		local poses = {}
+		for partIndex, part in ipairs(parts) do
+			local numbers = {origin:ToObjectSpace(toWorld(part, keyframe.Poses[part])):GetComponents()}
+			for i, number in ipairs(numbers) do
+				numbers[i] = math.floor(number * 100000 + 0.5) / 100000
+			end
+			poses[partIndex] = numbers
+		end
+		data.Keyframes[index] = {Time = keyframe.Time, Easing = keyframe.Easing, Poses = poses}
+	end
+	return data
+end
+
+function Editor.saveAnimation()
+	if not Editor.anim or not Editor.canSave() then
+		return
+	end
+	local name = string.gsub(Editor.nameBox.Text, "[^%w _%-]", "")
+	name = string.match(string.sub(name, 1, 40), "^%s*(.-)%s*$")
+	if name == "" then
+		Editor.notify("No Name", "Type a name to save it as")
+		return
+	end
+	local data = Editor.encodeAnimation(Editor.anim)
+	if not data then
+		Editor.notify("Nothing To Save", "This animation has no blocks")
+		return
+	end
+	if isfile(Editor.savePath(name)) and Editor.anim.Name ~= name and Editor.overwriteName ~= name then
+		Editor.overwriteName = name
+		Editor.notify("Already Exists", "Press Save again to replace " .. name)
+		return
+	end
+	Editor.overwriteName = nil
+	local success, message = pcall(function()
+		writefile(Editor.savePath(name), game:GetService("HttpService"):JSONEncode(data))
+	end)
+	if not success then
+		Editor.notify("Not Saved", tostring(message), "Error")
+		return
+	end
+	Editor.anim.Name = name
+	Editor.nameBox.Text = name
+	Editor.pickSaved(name)
+	Editor.notify("Saved!", name .. " with " .. #data.Blocks .. " blocks", "Success")
+end
+
+function Editor.pickSaved(name)
+	Editor.savedName = name
+	Editor.savedButton.Text = name .. "  v"
+	Editor.savedList.Visible = false
+end
+
+function Editor.toggleSavedList()
+	if Editor.savedList.Visible then
+		Editor.savedList.Visible = false
+		return
+	end
+	if not Editor.canSave() then
+		return
+	end
+	for _, child in ipairs(Editor.savedList:GetChildren()) do
+		child:Destroy()
+	end
+	local names = {}
+	for _, path in ipairs(listfiles(Editor.saveFolder)) do
+		local name = string.match(path, "([^/\\]+)%.json$")
+		if name then
+			table.insert(names, name)
+		end
+	end
+	if #names == 0 then
+		Editor.notify("Nothing Saved", "Save an animation first")
+		return
+	end
+	table.sort(names)
+	for index, name in ipairs(names) do
+		local button = Editor.newButton(Editor.savedList, "SavedEntry", name, 4, index * 26 - 22, 124, 11)
+		button.BackgroundTransparency = 0
+		button.TextTruncate = Enum.TextTruncate.AtEnd
+		button.ZIndex = 11
+		button.MouseButton1Click:Connect(function()
+			Editor.pickSaved(name)
+		end)
+	end
+	Editor.savedList.CanvasSize = UDim2.new(0, 0, 0, #names * 26 + 6)
+	Editor.savedList.Visible = true
+end
+
+-- Reads a save file. Errors when the file is broken
+function Editor.decodeAnimation(text)
+	local data = game:GetService("HttpService"):JSONDecode(text)
+	assert(#data.Blocks > 0 and #data.Keyframes > 0 and #data.Keyframes <= Editor.maxKeyframes, "wrong amount")
+	local lastTime = -1
+	for _, keyframe in ipairs(data.Keyframes) do
+		assert(keyframe.Time > lastTime and keyframe.Time <= Editor.animLength + 0.001, "wrong time")
+		assert(Editor.easingStrokes[keyframe.Easing], "wrong easing")
+		lastTime = keyframe.Time
+		for index in ipairs(data.Blocks) do
+			for i = 1, 12 do
+				assert(type(keyframe.Poses[index][i]) == "number", "wrong pose")
+			end
+		end
+	end
+	for _, block in ipairs(data.Blocks) do
+		assert(block.Size[1] > 0, "wrong size")
+	end
+	return data
+end
+
+function Editor.spawnAnimation(data, name)
+	local blockSize = getAvailableBlock().Handle.Size
+	-- saved with another block size: keep the shape by scaling the distances
+	local scale = blockSize.X / data.Blocks[1].Size[1]
+	local look = humanoidRootPart.CFrame.LookVector
+	local origin = CFrame.new(humanoidRootPart.Position + Vector3.new(look.X * 12, -3, look.Z * 12))
+	local anim = {Time = 0, Name = name, Keyframes = {}}
+	for index, keyframe in ipairs(data.Keyframes) do
+		anim.Keyframes[index] = {Time = keyframe.Time, Easing = keyframe.Easing, Poses = {}}
+	end
+	local groups = {}
+	for index, saved in ipairs(data.Blocks) do
+		local block = getAvailableBlock()
+		local part = createCollisionBlock(CFrame.new(), blockSize)
+		for keyIndex, keyframe in ipairs(data.Keyframes) do
+			local n = keyframe.Poses[index]
+			local pose = CFrame.new(n[1] * scale, n[2] * scale, n[3] * scale, n[4], n[5], n[6], n[7], n[8], n[9], n[10], n[11], n[12])
+			anim.Keyframes[keyIndex].Poses[part] = origin * pose
+		end
+		part.CFrame = anim.Keyframes[1].Poses[part]
+		part.CanCollide = saved.CanCollide ~= false
+		if saved.Group and saved.Group ~= 0 then
+			if not groups[saved.Group] then
+				groups[saved.Group] = Instance.new("Model")
+				groups[saved.Group].Name = "CustomGroupModel"
+				groups[saved.Group].Parent = workspace
+			end
+			part.Parent = groups[saved.Group]
+		end
+		block.Handle.CFrame = part.CFrame
+		placedBlocks[block.Handle] = {CFrame = part.CFrame, Part = part}
+		block.Placed = true
+		Editor.tracks[part] = {Anim = anim, Root = CFrame.new()}
+		Editor.posed[part] = part.CFrame
+	end
+	for _, group in pairs(groups) do
+		updateModelCenter(group)
+	end
+	Editor.spawnedAnim = anim
+end
+
+function Editor.loadAnimation()
+	if not Editor.savedName then
+		Editor.notify("Nothing Selected", "Choose a saved animation first")
+		return
+	end
+	if not Editor.canSave() then
+		return
+	end
+	local name = Editor.savedName
+	local success, data = pcall(function()
+		return Editor.decodeAnimation(readfile(Editor.savePath(name)))
+	end)
+	if not success then
+		Editor.notify("Could Not Load", name .. " is missing or broken", "Error")
+		return
+	end
+	local free = 0
+	for _, block in ipairs(blocks) do
+		if not block.Placed then
+			free = free + 1
+		end
+	end
+	if free < #data.Blocks then
+		Editor.notify("Not Enough Blocks", name .. " needs " .. #data.Blocks .. " blocks, you have " .. free .. " free")
+		return
+	end
+	Editor.setSelection({})
+	Editor.doAction(Editor.spawnAnimation, data, name)
+	Editor.nameBox.Text = name
+	Editor.openAnimation({}, Editor.spawnedAnim)
+	Editor.notify("Loaded!", name .. " with " .. #data.Blocks .. " blocks", "Success")
+end
+
+------------------------------ Building the window
+
+function Editor.buildAnimPanel()
+	local function newLabel(parent, text, x, y, width)
+		local label = Instance.new("TextLabel")
+		label.BackgroundTransparency = 1
+		label.Size = UDim2.new(0, width, 0, 22)
+		label.Position = UDim2.new(0, x, 0, y)
+		label.Font = Enum.Font.SourceSansBold
+		label.TextSize = 13
+		label.TextColor3 = Color3.fromRGB(255, 255, 255)
+		label.TextXAlignment = Enum.TextXAlignment.Left
+		label.Text = text
+		label.Parent = parent
+		return label
+	end
+
+	local panel = Instance.new("Frame")
+	panel.Name = "AnimatePanel"
+	panel.AnchorPoint = Vector2.new(0.5, 1)
+	panel.Position = UDim2.new(0.5, 0, 1, -75)
+	panel.Size = UDim2.new(0, 620, 0, 176)
+	panel.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+	panel.BackgroundTransparency = 0.4
+	panel.Active = true -- clicks on the window don't reach the blocks behind it
+	panel.Visible = false
+	panel.Parent = customBuildingGui
+	Editor.animPanel = panel
+
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 3)
+	corner.Parent = panel
+
+	local viewport = currentCamera.ViewportSize
+	local scale = Instance.new("UIScale")
+	scale.Scale = math.max(0.5, math.min(1, viewport.X / 950, viewport.Y / 480))
+	scale.Parent = panel
+
+	newLabel(panel, "Animate", 16, 6, 60)
+	Editor.timeLabel = newLabel(panel, "", 80, 6, 250)
+
+	local timeline = Instance.new("Frame")
+	timeline.Name = "Timeline"
+	timeline.Position = UDim2.new(0, 16, 0, 50)
+	timeline.Size = UDim2.new(0, 428, 0, 28)
+	timeline.BackgroundColor3 = Color3.fromRGB(45, 45, 45)
+	timeline.BorderSizePixel = 0
+	timeline.Active = true
+	timeline.Parent = panel
+
+	for step = 0, Editor.animLength * 10 do
+		local isHalf = step % 5 == 0
+		local mark = Instance.new("Frame")
+		mark.Name = "Mark"
+		mark.BorderSizePixel = 0
+		mark.BackgroundColor3 = Color3.fromRGB(150, 150, 150)
+		mark.Position = UDim2.new(step / (Editor.animLength * 10), 0, isHalf and 0 or 0.7, 0)
+		mark.Size = UDim2.new(0, 1, isHalf and 1 or 0.3, 0)
+		mark.Parent = timeline
+		if isHalf then
+			local label = newLabel(timeline, string.format("%.1f", step / 10), 0, 0, 30)
+			label.Position = UDim2.new(step / (Editor.animLength * 10), -15, 0, -21)
+			label.TextXAlignment = Enum.TextXAlignment.Center
+			label.TextSize = 11
+		end
+	end
+
+	Editor.playhead = Instance.new("Frame")
+	Editor.playhead.Name = "Playhead"
+	Editor.playhead.BorderSizePixel = 0
+	Editor.playhead.BackgroundColor3 = Color3.fromRGB(255, 82, 82)
+	Editor.playhead.Size = UDim2.new(0, 2, 1, 8)
+	Editor.playhead.ZIndex = 3
+	Editor.playhead.Parent = timeline
+
+	Editor.keyMarkers = {}
+	for index = 1, Editor.maxKeyframes do
+		local marker = Instance.new("Frame")
+		marker.Name = "KeyframeMarker"
+		marker.BorderSizePixel = 0
+		marker.Rotation = 45
+		marker.Size = UDim2.new(0, 8, 0, 8)
+		marker.ZIndex = 4
+		marker.Visible = false
+		marker.Parent = timeline
+		Editor.keyMarkers[index] = marker
+	end
+
+	local function newPanelButton(name, text, x, y, width, onClick)
+		local button, stroke = Editor.newButton(panel, name, text, x, y, width, 11)
+		button.BackgroundTransparency = 0.1
+		button.MouseButton1Click:Connect(onClick)
+		return button, stroke
+	end
+
+	newPanelButton("AnimBackButton", "<", 16, 88, 28, function()
+		Editor.setAnimTime(Editor.anim.Time - Editor.animStep)
+	end)
+	newPanelButton("AnimForwardButton", ">", 50, 88, 28, function()
+		Editor.setAnimTime(Editor.anim.Time + Editor.animStep)
+	end)
+	Editor.playButton = newPanelButton("AnimPlayButton", "Play", 86, 88, 60, function()
+		if Editor.animPlaying then
+			Editor.anim.Stopped = true -- also stays stopped after closing the window
+			Editor.setAnimTime(Editor.anim.Time)
+		elseif #Editor.anim.Keyframes < 2 then
+			Editor.notify("Nothing To Play", "Pick another time, then move or rotate a block")
+		else
+			Editor.anim.Stopped = false
+			Editor.animPlaying = true
+			Editor.refreshTimeline()
+		end
+	end)
+	newPanelButton("AnimAddButton", "Add Keyframe", 154, 88, 90, function()
+		Editor.setAnimTime(Editor.anim.Time)
+		if not next(Editor.anim.Keyframes[1].Poses) then
+			Editor.notify("No Blocks", "Build some blocks first")
+		elseif Editor.canKey() then
+			Editor.doAction(Editor.addKeyframe)
+			Editor.refreshTimeline()
+		end
+	end)
+	newPanelButton("AnimDeleteButton", "Delete Keyframe", 252, 88, 100, function()
+		Editor.setAnimTime(Editor.anim.Time)
+		if not Editor.keyframeAt(Editor.anim, Editor.anim.Time) then
+			Editor.notify("No Keyframe Here", "Click on a keyframe in the timeline first")
+		elseif #Editor.anim.Keyframes < 2 then
+			Editor.notify("Last Keyframe", "The animation needs at least one")
+		else
+			Editor.doAction(Editor.deleteKeyframe)
+			Editor.refreshTimeline()
+		end
+	end)
+	newPanelButton("AnimClearButton", "Clear All", 360, 88, 84, function()
+		Editor.setAnimTime(0)
+		if #Editor.anim.Keyframes > 1 then
+			Editor.doAction(Editor.clearKeyframes)
+			Editor.refreshTimeline()
+		end
+	end)
+
+	local _, ghostStroke = newPanelButton("AnimGhostButton", "Ghosts", 360, 6, 84, function()
+		Editor.showGhosts = not Editor.showGhosts
+		Editor.refreshTimeline()
+	end)
+	Editor.ghostStroke = ghostStroke
+
+	newLabel(panel, "How it moves to this keyframe:", 16, 118, 185)
+	Editor.easingStrokes = {}
+	for index, easing in ipairs({"Instant", "Linear", "Cubic"}) do
+		local _, stroke = newPanelButton("Anim" .. easing .. "Button", easing, 130 + index * 80, 118, 74, function()
+			Editor.setAnimTime(Editor.anim.Time)
+			Editor.animEasing = easing -- also used for the next new keyframes
+			local current = Editor.keyframeAt(Editor.anim, Editor.anim.Time)
+			if current and current > 1 and Editor.anim.Keyframes[current].Easing ~= easing then
+				Editor.doAction(Editor.setEasing, easing)
+			end
+			Editor.refreshTimeline()
+		end)
+		Editor.easingStrokes[easing] = stroke
+	end
+	local hint = newLabel(panel, "Pick a time, then use Move or Rotate (right side) on a block. It becomes a keyframe by itself.", 16, 146, 430)
+	hint.TextSize = 11
+	hint.TextTransparency = 0.3
+
+	newLabel(panel, "Save / Load", 466, 6, 100)
+	newPanelButton("AnimCloseButton", "X", 586, 8, 22, function()
+		currentMode = "None"
+		updateUI()
+	end)
+	Editor.nameBox = Instance.new("TextBox")
+	Editor.nameBox.ClearTextOnFocus = false
+	Editor.nameBox.PlaceholderText = "Name"
+	Editor.nameBox.Text = ""
+	Editor.style(Editor.nameBox, panel, "AnimNameBox", 466, 40, 142, 12)
+	Editor.nameBox.BackgroundTransparency = 0.1
+	newPanelButton("AnimSaveButton", "Save", 466, 70, 142, Editor.saveAnimation)
+	Editor.savedButton = newPanelButton("AnimSavedButton", "Choose Saved  v", 466, 112, 142, Editor.toggleSavedList)
+	Editor.savedButton.TextTruncate = Enum.TextTruncate.AtEnd
+	newPanelButton("AnimLoadButton", "Load", 466, 142, 142, Editor.loadAnimation)
+
+	-- opens upwards, above the dropdown button
+	Editor.savedList = Instance.new("ScrollingFrame")
+	Editor.savedList.Name = "SavedList"
+	Editor.savedList.AnchorPoint = Vector2.new(0, 1)
+	Editor.savedList.Position = UDim2.new(0, 466, 0, 108)
+	Editor.savedList.Size = UDim2.new(0, 142, 0, 180)
+	Editor.savedList.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+	Editor.savedList.BorderSizePixel = 0
+	Editor.savedList.ScrollBarThickness = 5
+	Editor.savedList.Active = true
+	Editor.savedList.ZIndex = 10
+	Editor.savedList.Visible = false
+	Editor.savedList.Parent = panel
+
+	local function isPress(input)
+		return input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch
+	end
+
+	local function scrub(input)
+		local ratio = (input.Position.X - timeline.AbsolutePosition.X) / timeline.AbsoluteSize.X
+		Editor.setAnimTime(ratio * Editor.animLength)
+	end
+
+	timeline.InputBegan:Connect(function(input)
+		if isPress(input) then
+			Editor.scrubbing = true
+			scrub(input)
+		end
+	end)
+	UserInputService.InputChanged:Connect(function(input)
+		if Editor.scrubbing and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+			scrub(input)
+		end
+	end)
+	UserInputService.InputEnded:Connect(function(input)
+		if isPress(input) then
+			Editor.scrubbing = false
+		end
+	end)
+
+	Editor.animateButton.MouseButton1Click:Connect(function()
+		local selection = Editor.selection
+		currentMode = currentMode == "Animate" and "None" or "Animate"
+		updateUI()
+		if currentMode == "Animate" then
+			Editor.openAnimation(selection, nil, true)
+			Editor.setSelection(selection)
+		end
+	end)
+end
+Editor.buildAnimPanel()
 
 ---------------------------------------------------------------- Standing on blocks
 
@@ -2484,6 +3680,7 @@ local function loadBlocks(blockId)
 			return
 		end
 		Editor.stepSpin(deltaTime)
+		Editor.stepAnimations(deltaTime)
 		for _, block in ipairs(blocks) do
 			local blockCFrame
 			if block.Placed and placedBlocks[block.Handle] then
@@ -2568,12 +3765,20 @@ buildButton.MouseButton1Click:Connect(function()
 end)
 
 moveButton.MouseButton1Click:Connect(function()
-	currentMode = currentMode == "Move" and "None" or "Move"
+	if currentMode == "Animate" then
+		Editor.animTool = "Move" -- stays in the animation editor
+	else
+		currentMode = currentMode == "Move" and "None" or "Move"
+	end
 	updateUI()
 end)
 
 rotateButton.MouseButton1Click:Connect(function()
-	currentMode = currentMode == "Rotate" and "None" or "Rotate"
+	if currentMode == "Animate" then
+		Editor.animTool = "Rotate" -- stays in the animation editor
+	else
+		currentMode = currentMode == "Rotate" and "None" or "Rotate"
+	end
 	updateUI()
 end)
 
@@ -2681,6 +3886,7 @@ function Editor.copyAll()
 			}
 
 			block.Placed = true
+			Editor.copied[sourcePart] = newPart
 		end
 	end
 end
@@ -2807,7 +4013,7 @@ UserInputService.TouchEnded:Connect(function(input, gameProcessed)
 		end
 		return
 	end
-	Editor.doAction(Editor.click, mouse.Target)
+	Editor.clickAction(mouse.Target)
 	touchStartPosition = nil
 end)
 
@@ -2825,7 +4031,7 @@ mouse.Button1Down:Connect(function()
 	if Editor.ctrlHeld() then
 		return -- handled by the multi select below
 	end
-	Editor.doAction(Editor.click, mouse.Target)
+	Editor.clickAction(mouse.Target)
 end)
 Editor.spinButton.MouseButton1Click:Connect(function()
 	currentMode = currentMode == "Spin" and "None" or "Spin"
@@ -2843,26 +4049,112 @@ end
 Editor.undoButton.MouseButton1Click:Connect(Editor.undo)
 Editor.redoButton.MouseButton1Click:Connect(Editor.redo)
 
-UserInputService.InputBegan:Connect(function(input, gameProcessed)
-	if not toolEquipped or UserInputService:GetFocusedTextBox() or not Editor.ctrlHeld() then
+-- Where an input is on the screen, in the coordinates of the camera
+function Editor.getPoint(input)
+	if input.UserInputType == Enum.UserInputType.Touch then
+		local inset = game:GetService("GuiService"):GetGuiInset()
+		return Vector2.new(input.Position.X + inset.X, input.Position.Y + inset.Y)
+	end
+	return UserInputService:GetMouseLocation()
+end
+
+function Editor.startBox(input)
+	if Editor.boxStart then
+		return -- a second finger
+	end
+	Editor.boxStart = Editor.getPoint(input)
+	Editor.boxTouch = input.UserInputType == Enum.UserInputType.Touch and input or nil
+	Editor.boxDragged = false
+end
+
+function Editor.cancelBox()
+	Editor.boxStart = nil
+	Editor.boxTouch = nil
+	Editor.dragFrame.Visible = false
+end
+
+function Editor.finishBox(input)
+	local boxStart = Editor.boxStart
+	local position = Editor.getPoint(input)
+	Editor.cancelBox()
+	if not toolEquipped then
 		return
 	end
-	if input.KeyCode == Enum.KeyCode.Z then
+	if Editor.boxDragged then
+		Editor.selectInRectangle(
+			Vector2.new(math.min(position.X, boxStart.X), math.min(position.Y, boxStart.Y)),
+			Vector2.new(math.max(position.X, boxStart.X), math.max(position.Y, boxStart.Y))
+		)
+	else
+		local target = mouse.Target
+		if Editor.selectLock then
+			-- the mouse can't see through the touch catcher
+			local ray = workspace.CurrentCamera:ViewportPointToRay(position.X, position.Y)
+			local params = RaycastParams.new()
+			params.FilterType = Enum.RaycastFilterType.Exclude
+			params.FilterDescendantsInstances = {character}
+			local result = workspace:Raycast(ray.Origin, ray.Direction * 5000, params)
+			target = result and result.Instance
+		end
+		local object = resolveTarget(target)
+		if object then
+			Editor.toggleSelected(object)
+		end
+	end
+	Editor.lockedSelection = #Editor.selection > 0 and (Editor.selectLock or Editor.lockedSelection)
+end
+
+-- While it is on, dragging selects everything in the box and tapping a block selects / unselects it
+function Editor.setSelectLock(enabled)
+	Editor.selectLock = enabled
+	Editor.cancelBox()
+	Editor.lockStroke.Color = enabled and Color3.fromRGB(0, 120, 255) or Color3.fromRGB(0, 0, 0)
+	Editor.touchCatcher.Visible = enabled and UserInputService.TouchEnabled
+end
+
+Editor.lockButton.MouseButton1Click:Connect(function()
+	Editor.endDrag()
+	Editor.setSelectLock(not Editor.selectLock)
+	if #Editor.selection > 0 then
+		Editor.lockedSelection = true
+	end
+end)
+
+Editor.touchCatcher.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+		Editor.startBox(input)
+	end
+end)
+
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+	if not toolEquipped or UserInputService:GetFocusedTextBox() then
+		return
+	end
+	local ctrl = Editor.ctrlHeld()
+	if ctrl and input.KeyCode == Enum.KeyCode.Z then
 		Editor.undo()
-	elseif input.KeyCode == Enum.KeyCode.Y then
+	elseif ctrl and input.KeyCode == Enum.KeyCode.Y then
 		Editor.redo()
-	elseif input.UserInputType == Enum.UserInputType.MouseButton1 and not gameProcessed and currentMode ~= "None" then
-		Editor.boxStart = UserInputService:GetMouseLocation()
-		Editor.boxDragged = false
+	elseif input.UserInputType == Enum.UserInputType.MouseButton1 and not gameProcessed then
+		if Editor.selectLock or ctrl and currentMode ~= "None" then
+			Editor.startBox(input)
+		end
 	end
 end)
 
 UserInputService.InputChanged:Connect(function(input)
-	if not Editor.boxStart or input.UserInputType ~= Enum.UserInputType.MouseMovement then
+	if not Editor.boxStart then
 		return
 	end
-	local position = UserInputService:GetMouseLocation()
-	if (position - Editor.boxStart).Magnitude > 6 then
+	if Editor.boxTouch then
+		if input ~= Editor.boxTouch then
+			return
+		end
+	elseif input.UserInputType ~= Enum.UserInputType.MouseMovement then
+		return
+	end
+	local position = Editor.getPoint(input)
+	if (position - Editor.boxStart).Magnitude > (Editor.boxTouch and 10 or 6) then
 		Editor.boxDragged = true
 	end
 	Editor.dragFrame.Visible = Editor.boxDragged
@@ -2871,28 +4163,16 @@ UserInputService.InputChanged:Connect(function(input)
 end)
 
 UserInputService.InputEnded:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.Touch then
-		Editor.endDrag()
-	elseif input.UserInputType == Enum.UserInputType.MouseButton1 then
-		Editor.endDrag()
-		local boxStart = Editor.boxStart
-		Editor.boxStart = nil
-		Editor.dragFrame.Visible = false
-		if not boxStart or not toolEquipped then
-			return
-		end
-		if Editor.boxDragged then
-			local position = UserInputService:GetMouseLocation()
-			Editor.selectInRectangle(
-				Vector2.new(math.min(position.X, boxStart.X), math.min(position.Y, boxStart.Y)),
-				Vector2.new(math.max(position.X, boxStart.X), math.max(position.Y, boxStart.Y))
-			)
-		else
-			local object = resolveTarget(mouse.Target)
-			if object then
-				Editor.toggleSelected(object)
-			end
-		end
+	local isTouch = input.UserInputType == Enum.UserInputType.Touch
+	if not isTouch and input.UserInputType ~= Enum.UserInputType.MouseButton1 then
+		return
+	end
+	Editor.endDrag()
+	if not Editor.boxStart then
+		return
+	end
+	if isTouch and input == Editor.boxTouch or not isTouch and not Editor.boxTouch then
+		Editor.finishBox(input)
 	end
 end)
 
